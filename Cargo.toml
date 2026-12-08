@@ -1,9 +1,10 @@
 [package]
 name = "cuesheet-companion"
-version = "1.9.0"
+version = "1.9.1"
 edition = "2021"
 
 [dependencies]
+egui-phosphor = { version = "=0.9.0", default-features = false, features = ["regular"] }
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -1,3 +1,7 @@
+# CueSheet Companion 1.9.1
+
+Uses the Phosphor Regular icon pack across editor tools, navigation, pairing, appearance, and cue drag handles. Text labels are retained. Pairing help explains private-network reachability and work/guest Wi-Fi isolation. Existing local sync API, data format, and pairing details are unchanged. Icon font is bundled by egui-phosphor (Phosphor Icons MIT; wrapper MIT/Apache-2.0).
+
 # CueSheet Companion 1.9.0
 
 Simplified desktop editor: show library, collapsible cue list and selected-cue details, hidden show settings and filters, separate QR pairing dialog, Save & publish and show mode. Existing local API unchanged. End-of-act screen requires explicit Start Act; saved locally across launches. Final show complete screen. The new intermission state is tested by Rust unit tests. Physical UI testing pending.
