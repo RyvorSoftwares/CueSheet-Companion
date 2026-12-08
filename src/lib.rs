@@ -13,7 +13,7 @@ pub struct Position { pub action:String,pub notes:String }
 pub struct Cue {pub act:u32,pub scene:u32,pub trigger:String,pub positions:BTreeMap<String,Position>}
 #[derive(Clone,Debug,Default,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase")]
-pub struct Show {pub name:String,pub show_year:String,pub show_type:String,pub position_type:String,pub quantity:u32,#[serde(skip_serializing_if="Option::is_none")] pub created_at:Option<u64>,pub cues:Vec<Cue>}
+pub struct Show {pub name:String,pub show_year:String,pub show_type:String,pub position_type:String,pub quantity:u32,#[serde(skip_serializing_if="Option::is_none")] pub created_at:Option<u64>,pub cues:Vec<Cue>,#[serde(default,skip_serializing_if="Option::is_none")] pub scene_names:Option<BTreeMap<String,String>>}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 pub struct Record {pub id:String,pub revision:u32,pub show:Show}
 #[derive(Clone,Debug,Serialize,Deserialize)]
@@ -28,11 +28,14 @@ fn valid_id(s:&str)->bool{uuid::Uuid::parse_str(s).map(|u|u.to_string()==s).unwr
 fn text(s:&str,n:usize)->bool{s.chars().count()<=n}
 pub fn valid_show(s:&Show)->bool {
  if s.name.trim().is_empty()||s.position_type.trim().is_empty()||!text(&s.name,512)||!text(&s.position_type,128)||!text(&s.show_type,512)||!text(&s.show_year,16)||!(1..=24).contains(&s.quantity)||s.cues.len()>5000||s.created_at.is_some_and(|n|n>253402300799){return false}
+ if let Some(names)=&s.scene_names{if names.len()>5000||names.iter().any(|(k,v)|{let parts:Vec<_>=k.split('/').collect();parts.len()!=2||parts.iter().any(|p|!p.parse::<u32>().is_ok_and(|n|(1..=999).contains(&n)&&n.to_string()==*p))||!text(v,512)}){return false}}
  let mut previous=(0,0);
  for c in &s.cues {let section=(c.act,c.scene);if !(1..=999).contains(&c.act)||!(1..=999).contains(&c.scene)||section<previous||!text(&c.trigger,8192)||c.positions.len()>24{return false}previous=section;
  for (k,v) in &c.positions{if !k.parse::<u32>().is_ok_and(|n|(1..=24).contains(&n)&&n.to_string()==*k)||!text(&v.action,8192)||!text(&v.notes,8192){return false}}
  }true
 }
+pub fn scene_title(s:&Show,a:u32,b:u32)->String{let key=format!("{a}/{b}");let name=s.scene_names.as_ref().and_then(|m|m.get(&key)).filter(|x|!x.is_empty());match name{Some(n)=>format!("Act {a} · Scene {b} · {n}"),None=>format!("Act {a} · Scene {b}")}}
+pub fn move_cue(s:&mut Show,from:usize,to:usize)->bool{if from==to||from>=s.cues.len()||to>=s.cues.len(){return false}let (a,b)=(s.cues[to].act,s.cues[to].scene);let mut cue=s.cues.remove(from);cue.act=a;cue.scene=b;s.cues.insert(to,cue);true}
 pub fn add_cue(s:&mut Show,act:u32,scene:u32){let mut positions=BTreeMap::new();for i in 1..=s.quantity.min(24){let key=i.to_string();let action=s.cues.iter().rev().filter(|c|(c.act,c.scene)<=(act,scene)).filter_map(|c|c.positions.get(&key)).find(|p|!p.action.is_empty()).map(|p|p.action.clone()).unwrap_or_default();positions.insert(key,Position{action,notes:String::new()});}s.cues.push(Cue{act,scene,trigger:String::new(),positions});s.cues.sort_by_key(|c|(c.act,c.scene));}
 fn new_key()->String{let mut b=[0u8;16];rand::thread_rng().fill_bytes(&mut b);b.iter().map(|v|format!("{v:02x}")).collect()}
 pub fn pairing_code(ip:Ipv4Addr,port:u16,key:&str)->Option<String>{
@@ -52,10 +55,11 @@ pub fn save(path:&Path,data:&Library)->Result<(),String>{
  if path.exists(){fs::copy(path,path.with_extension("bak")).map_err(|e|e.to_string())?;}
  let mut tmp=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;tmp.write_all(&payload).map_err(|e|e.to_string())?;tmp.as_file().sync_all().map_err(|e|e.to_string())?;tmp.persist(path).map_err(|e|e.to_string())?;Ok(())
 }
-pub fn publish(data:&mut Library,path:&Path,p:Publish)->Result<Record,(u16,String)>{
+pub fn publish(data:&mut Library,path:&Path,mut p:Publish)->Result<Record,(u16,String)>{
  if p.server_id!=data.server_id||!valid_id(&p.id)||!valid_show(&p.show){return Err((400,"Invalid show or server identity".into()))}
  let index=data.shows.iter().position(|r|r.id==p.id);let revision=index.map(|i|data.shows[i].revision).unwrap_or(0);
  if revision!=p.expected_revision{return Err((409,"Newer revision exists; reload or keep a separate copy.".into()))}
+ if let Some(i)=index{if p.show.scene_names.is_none(){p.show.scene_names=data.shows[i].show.scene_names.clone();}}
  if let Some(i)=index{if data.shows[i].show==p.show{return Ok(data.shows[i].clone())}}
  if revision>=2147483647||index.is_none()&&data.shows.len()>=500{return Err((400,"Library or revision limit reached".into()))}
  let record=Record{id:p.id,revision:revision+1,show:p.show};let mut next=data.clone();if let Some(i)=index{next.shows[i]=record.clone()}else{next.shows.push(record.clone())}
@@ -79,6 +83,8 @@ pub fn start_server(data:Arc<Mutex<Library>>,path:PathBuf,port:u16)->Result<(),S
 }
 use std::io::Read;
 #[cfg(test)]mod tests{use super::*;
+ #[test]fn named_scene_move_and_legacy_publish(){let dir=tempfile::tempdir().unwrap();let path=dir.path().join("library.json");let mut d=load(&path).unwrap();let mut s=Show{name:"Test".into(),position_type:"Spot".into(),quantity:2,..Default::default()};add_cue(&mut s,1,1);add_cue(&mut s,2,1);s.cues[0].trigger="move me".into();s.scene_names=Some(BTreeMap::from([("2/1".into(),"Finale".into())]));assert!(move_cue(&mut s,0,1));assert_eq!(s.cues[1].act,2);assert_eq!(s.cues[1].trigger,"move me");assert!(valid_show(&s));let key=id();let server_id=d.server_id.clone();let first=publish(&mut d,&path,Publish{id:key.clone(),expected_revision:0,server_id:server_id.clone(),show:s.clone()}).unwrap();assert_eq!(first.show.scene_names,s.scene_names);s.scene_names=None;let legacy=publish(&mut d,&path,Publish{id:key.clone(),expected_revision:1,server_id:server_id.clone(),show:s.clone()}).unwrap();assert_eq!(legacy.show.scene_names,first.show.scene_names);s.scene_names=Some(BTreeMap::new());let cleared=publish(&mut d,&path,Publish{id:key,expected_revision:1,server_id,show:s}).unwrap();assert!(cleared.show.scene_names.unwrap().is_empty());}
+ #[test]fn http_wire_roundtrip(){use std::net::{TcpListener,TcpStream};let dir=tempfile::tempdir().unwrap();let path=dir.path().join("library.json");let d=load(&path).unwrap();let key=d.key.clone();let server_id=d.server_id.clone();let listener=TcpListener::bind("127.0.0.1:0").unwrap();let port=listener.local_addr().unwrap().port();drop(listener);let data=Arc::new(Mutex::new(d));start_server(data,path,port).unwrap();let request=|method:&str,token:&str,body:&str|{let mut sock=TcpStream::connect(("127.0.0.1",port)).unwrap();sock.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();write!(sock,"{method} /api/shows HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-CueSheet-Key: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();let mut response=String::new();sock.read_to_string(&mut response).unwrap();response};assert!(request("GET","bad","").starts_with("HTTP/1.1 401"));let mut show=Show{name:"Test".into(),position_type:"Spot".into(),quantity:2,scene_names:Some(BTreeMap::from([("1/1".into(),"Village".into())])),..Default::default()};add_cue(&mut show,1,1);let body=serde_json::json!({"serverId":server_id,"id":id(),"expectedRevision":0,"show":show}).to_string();assert!(request("POST",&key,&body).starts_with("HTTP/1.1 200"));assert!(request("GET",&key,"").contains("Village"));assert!(request("POST",&key,&body).starts_with("HTTP/1.1 409"));}
  #[test]fn code(){assert_eq!(pairing_code("192.168.1.10".parse().unwrap(),8765,"00112233445566778899aabbccddeeff").unwrap(),"CS1-wKgBCiI9ABEiM0RVZneImaq7zN3u_w");assert!(pairing_code("8.8.8.8".parse().unwrap(),8765,"00112233445566778899aabbccddeeff").is_none());}
  #[test]fn revisions_and_inheritance(){let dir=tempfile::tempdir().unwrap();let path=dir.path().join("library.json");let mut d=load(&path).unwrap();let mut s=Show{name:"Test".into(),position_type:"Follow Spot".into(),quantity:2,..Default::default()};add_cue(&mut s,1,1);s.cues[0].positions.get_mut("2").unwrap().action="On comics".into();add_cue(&mut s,1,2);assert_eq!(s.cues[1].positions["2"].action,"On comics");assert_eq!(s.cues[1].trigger,"");let key=id();let p=||Publish{id:key.clone(),expected_revision:0,server_id:d.server_id.clone(),show:s.clone()};let first=p();let stale=p();assert_eq!(publish(&mut d,&path,first).unwrap().revision,1);assert_eq!(publish(&mut d,&path,stale).unwrap_err().0,409);assert_eq!(load(&path).unwrap().shows,d.shows);}
 }

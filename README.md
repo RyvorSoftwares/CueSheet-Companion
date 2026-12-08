@@ -1,3 +1,7 @@
+# CueSheet Companion 1.8.0
+
+Adds named scenes, cross-act/scene drag handles and arrows, undo/redo for draft edits, library sorting and filtering, saved light/dark appearance and local show mode with saved progress and next cue preview. Scene names sync via optional sceneNames map; older clients can omit it without deleting existing names. QR pairing and revision conflict protection unchanged. Use CueSheet iPad 1.8.0 for scene name sync. Desktop show progress is local, not remotely controlled. Undo history is scoped to the current draft; publishing does not roll back remote revisions. Existing files remain readable.
+
 # CueSheet Companion 1.5.0
 
 Native Rust desktop application (egui/eframe), no Python or browser needed. Open this app and scan its QR code from CueSheet 1.5.0 → Companion → Pair laptop. Alternatively copy the CS1 pairing code and enter it on the iPad. Both devices must be on the same trusted private Wi-Fi. The code contains the private IPv4 address, port and random 128-bit pairing key; it is not encryption. Do not share it or expose port 8765 publicly. Older iPad versions can still use the address and key from the previous setup.
