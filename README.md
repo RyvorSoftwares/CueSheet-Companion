@@ -1,3 +1,7 @@
+# CueSheet Companion 1.9.0
+
+Simplified desktop editor: show library, collapsible cue list and selected-cue details, hidden show settings and filters, separate QR pairing dialog, Save & publish and show mode. Existing local API unchanged. End-of-act screen requires explicit Start Act; saved locally across launches. Final show complete screen. The new intermission state is tested by Rust unit tests. Physical UI testing pending.
+
 # CueSheet Companion 1.8.0
 
 Adds named scenes, cross-act/scene drag handles and arrows, undo/redo for draft edits, library sorting and filtering, saved light/dark appearance and local show mode with saved progress and next cue preview. Scene names sync via optional sceneNames map; older clients can omit it without deleting existing names. QR pairing and revision conflict protection unchanged. Use CueSheet iPad 1.8.0 for scene name sync. Desktop show progress is local, not remotely controlled. Undo history is scoped to the current draft; publishing does not roll back remote revisions. Existing files remain readable.
