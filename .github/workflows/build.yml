@@ -1,0 +1,42 @@
+name: Native desktop builds
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x86_64
+            file: cuesheet-companion
+          - os: windows-latest
+            target: windows-x86_64
+            file: cuesheet-companion.exe
+          - os: macos-latest
+            target: macos-arm64
+            file: cuesheet-companion
+          - os: macos-15-intel
+            target: macos-x86_64
+            file: cuesheet-companion
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
+      - run: cargo test
+      - run: cargo build --release
+      - shell: bash
+        run: |
+          mkdir -p dist
+          cp "target/release/${{ matrix.file }}" dist/
+          cp README.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CueSheet-Companion-${{ matrix.target }}
+          path: dist/
