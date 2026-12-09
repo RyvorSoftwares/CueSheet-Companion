@@ -1,3 +1,7 @@
+# CueSheet Companion 1.14.0
+
+Supports explicit act count, including acts with no scenes. Select an act in the planner to create its scenes. Numeric/alpha scenes and existing show records remain compatible; legacy publishes preserve a stored act count. The count cannot be smaller than the highest planned act. Update iPad and desktop for full synchronisation.
+
 # CueSheet Companion 1.12.0
 
 Supports alphanumeric scene IDs and independent scene planning. Manage acts & scenes creates, labels and removes empty scenes; choose a scene before adding a cue. Move to scene also accepts empty scenes. Numeric JSON remains compatible and scenePlan is optional; older companions cannot read alpha IDs. Update both devices for full wireless sync. Pairing and revision handling unchanged. The cue tree shows occupied scenes; planned empty scenes appear in the planner. Tests cover natural ordering and serialization.
