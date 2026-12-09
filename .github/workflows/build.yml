@@ -1,7 +1,9 @@
 name: Native desktop builds
 on:
   push:
-    branches: [main]
+    branches: [main, Development]
+  pull_request:
+    branches: [Development, Release]
   workflow_dispatch:
 permissions:
   contents: write
