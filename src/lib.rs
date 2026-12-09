@@ -45,7 +45,7 @@ pub fn retain_plan(s:&mut Show){s.scene_plan=Some(scene_plan(s));}
 pub struct Cue {pub act:u32,pub scene:SceneId,pub trigger:String,pub positions:BTreeMap<String,Position>}
 #[derive(Clone,Debug,Default,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase")]
-pub struct Show {pub name:String,pub show_year:String,pub show_type:String,pub position_type:String,pub quantity:u32,#[serde(skip_serializing_if="Option::is_none")] pub created_at:Option<u64>,pub cues:Vec<Cue>,#[serde(default,skip_serializing_if="Option::is_none")] pub scene_names:Option<BTreeMap<String,String>>,#[serde(default,skip_serializing_if="Option::is_none")] pub scene_plan:Option<Vec<SceneSection>>,#[serde(default,skip_serializing_if="Option::is_none")] pub act_count:Option<u32>}
+pub struct Show {pub name:String,pub show_year:String,pub show_type:String,pub position_type:String,pub quantity:u32,#[serde(skip_serializing_if="Option::is_none")] pub created_at:Option<u64>,pub cues:Vec<Cue>,#[serde(default,skip_serializing_if="Option::is_none")] pub scene_names:Option<BTreeMap<String,String>>,#[serde(default,skip_serializing_if="Option::is_none")] pub scene_plan:Option<Vec<SceneSection>>,#[serde(default,skip_serializing_if="Option::is_none")] pub act_count:Option<u32>,#[serde(default,skip_serializing_if="Option::is_none")] pub live_sync:Option<bool>}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 pub struct Record {pub id:String,pub revision:u32,pub show:Show}
 #[derive(Clone,Debug,Serialize,Deserialize)]
@@ -54,6 +54,8 @@ pub struct Library {pub server_id:String,pub key:String,pub shows:Vec<Record>}
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct Publish {pub id:String,pub expected_revision:u32,pub server_id:String,pub show:Show}
+pub mod sync;
+pub use sync::{merge_publish,MergeOutcome,MergeRequest,Conflict};
 pub fn id()->String {uuid::Uuid::new_v4().to_string()}
 pub fn now()->u64 {SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
 fn valid_id(s:&str)->bool{uuid::Uuid::parse_str(s).map(|u|u.to_string()==s).unwrap_or(false)}
@@ -96,7 +98,7 @@ pub fn publish(data:&mut Library,path:&Path,mut p:Publish)->Result<Record,(u16,S
  if p.server_id!=data.server_id||!valid_id(&p.id)||!valid_show(&p.show){return Err((400,"Invalid show or server identity".into()))}
  let index=data.shows.iter().position(|r|r.id==p.id);let revision=index.map(|i|data.shows[i].revision).unwrap_or(0);
  if revision!=p.expected_revision{return Err((409,"Newer revision exists; reload or keep a separate copy.".into()))}
- if let Some(i)=index{if p.show.scene_names.is_none(){p.show.scene_names=data.shows[i].show.scene_names.clone();}if p.show.scene_plan.is_none(){p.show.scene_plan=data.shows[i].show.scene_plan.clone();}if p.show.act_count.is_none(){p.show.act_count=data.shows[i].show.act_count.map(|n|n.max(required_acts(&p.show)));}}
+ if let Some(i)=index{if p.show.scene_names.is_none(){p.show.scene_names=data.shows[i].show.scene_names.clone();}if p.show.scene_plan.is_none(){p.show.scene_plan=data.shows[i].show.scene_plan.clone();}if p.show.act_count.is_none(){p.show.act_count=data.shows[i].show.act_count.map(|n|n.max(required_acts(&p.show)));}if p.show.live_sync.is_none(){p.show.live_sync=data.shows[i].show.live_sync;}}
  if !valid_show(&p.show){return Err((400,"Invalid merged scene plan or act count".into()))}
  if let Some(i)=index{if data.shows[i].show==p.show{return Ok(data.shows[i].clone())}}
  if revision>=2147483647||index.is_none()&&data.shows.len()>=500{return Err((400,"Library or revision limit reached".into()))}
@@ -110,11 +112,11 @@ pub fn start_server(data:Arc<Mutex<Library>>,path:PathBuf,port:u16)->Result<(),S
  let valid_key={let d=data.lock().unwrap();req.headers().iter().find(|h|h.field.equiv("X-CueSheet-Key")).is_some_and(|h|bool::from(h.value.as_str().as_bytes().ct_eq(d.key.as_bytes())))};
  let (status,value)=if !remote_ok||!valid_key{(401,serde_json::json!({"error":"Pairing key rejected"}))}
  else if req.url()!="/api/shows"{(404,serde_json::json!({"error":"Not found"}))}
- else if req.method()==&Method::Get{let d=data.lock().unwrap();(200,serde_json::json!({"serverId":d.server_id,"shows":d.shows}))}
+ else if req.method()==&Method::Get{let d=data.lock().unwrap();(200,serde_json::json!({"serverId":d.server_id,"shows":d.shows,"syncProtocol":2}))}
  else if req.method()==&Method::Post{
   let valid_len=req.body_length().is_some_and(|n|n>0&&n<=MAX_BYTES);
   if !valid_len{(400,serde_json::json!({"error":"Invalid size"}))}else{let mut bytes=Vec::new();let read=std::io::Read::take(req.as_reader(),(MAX_BYTES+1) as u64).read_to_end(&mut bytes);
-   if read.is_err()||bytes.len()>MAX_BYTES{(400,serde_json::json!({"error":"Invalid body"}))}else{match serde_json::from_slice::<Publish>(&bytes){Ok(p)=>{let mut d=data.lock().unwrap();match publish(&mut d,&path,p){Ok(r)=>(200,serde_json::json!({"serverId":d.server_id,"record":r})),Err((code,error))=>(code,serde_json::json!({"error":error}))}},Err(_)=>(400,serde_json::json!({"error":"Invalid JSON"}))}}}
+   if read.is_err()||bytes.len()>MAX_BYTES{(400,serde_json::json!({"error":"Invalid body"}))}else{match serde_json::from_slice::<serde_json::Value>(&bytes){Ok(value)=>{let mut d=data.lock().unwrap();if value.get("merge").and_then(|v|v.as_bool())==Some(true){match serde_json::from_value::<MergeRequest>(value){Ok(p)=>match merge_publish(&mut d,&path,p){Ok(MergeOutcome::Synced(r))=>(200,serde_json::json!({"serverId":d.server_id,"record":r})),Ok(MergeOutcome::Conflicts{record,conflicts})=>(200,serde_json::json!({"serverId":d.server_id,"record":record,"conflicts":conflicts})),Err((code,error))=>(code,serde_json::json!({"error":error}))},Err(_)=>(400,serde_json::json!({"error":"Invalid merge request"}))}}else{match serde_json::from_value::<Publish>(value){Ok(p)=>match publish(&mut d,&path,p){Ok(r)=>(200,serde_json::json!({"serverId":d.server_id,"record":r})),Err((code,error))=>(code,serde_json::json!({"error":error}))},Err(_)=>(400,serde_json::json!({"error":"Invalid JSON"}))}}},Err(_)=>(400,serde_json::json!({"error":"Invalid JSON"}))}}}
  }else{(405,serde_json::json!({"error":"Method not allowed"}))};
  let response=Response::from_string(value.to_string()).with_status_code(StatusCode(status)).with_header(Header::from_bytes("Content-Type","application/json").unwrap()).with_header(Header::from_bytes("Cache-Control","no-store").unwrap());let _=req.respond(response);
  }});Ok(())

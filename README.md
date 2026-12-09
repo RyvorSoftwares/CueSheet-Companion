@@ -1,3 +1,7 @@
+# CueSheet Companion 1.16.0
+
+Two-way sync protocol 2: stable sheet IDs, per-sheet live sync, common-revision three-way merge by scene and independent show metadata fields, explicit per-conflict choices. Concurrent changes within one scene are treated as one conflict (including cue ordering). Drafts persisted locally; unresolved conflicts never write to the shared library. While show mode is active incoming edits wait until editor returns. Sync now is direction-independent. Local HTTP on trusted Wi-Fi, no background service. Update both native apps; legacy Python companion is not compatible with protocol 2.
+
 # CueSheet Companion 1.15.0
 
 Desktop administration workspace with full-width act, scene and cue rows (no cumulative disclosure indentation), right-side reorder grips, separate Cues / Show settings / Acts & scenes workspaces, and the exact iPad semantic colours and shared 16/12/8 spacing, 44pt controls and 48pt fields. Empty acts and scenes are visible. Existing pairing, sync format, draft editing, undo/redo and playback behaviour are retained. Headless UI tests check the shared palette and row geometry. Physical desktop rendering still needs visual review. Minimum viewport 1000 × 650 logical points.
