@@ -45,7 +45,7 @@ impl App{
   let Some(r)=self.draft.as_mut() else{return};r.show.cues.sort_by_key(|c|(c.act,c.scene));if !valid_show(&r.show){self.status="Complete valid show settings before syncing.".into();return;}
   let result={let mut data=self.data.lock().unwrap();let server_id=data.server_id.clone();merge_publish(&mut data,&self.path,MergeRequest{id:r.id.clone(),expected_revision:revision.unwrap_or(r.revision),server_id,show:r.show.clone(),base:self.base.clone(),choices})};
   self.sync_due=None;
-  match result{Ok(MergeOutcome::Synced(next))=>{self.status=format!("Synced · revision {}",next.revision);if r.show!=next.show{self.selected=self.selected.filter(|i|*i<next.show.cues.len());self.prefs.breaks.remove(&r.id);self.prefs.histories.remove(&r.id);}self.base=Some(next.show.clone());*r=next;self.dirty=false;self.conflict=None;self.persist_draft();},Ok(MergeOutcome::Conflicts{record,conflicts})=>{self.status="Conflicting edits — review both versions".into();self.conflict=Some(PendingConflict{record,conflicts,choices:BTreeMap::new()});self.dirty=true;self.persist_draft();},Err((_,e))=>{self.status=e;self.persist_draft();}}
+  match result{Ok(MergeOutcome::Synced(next))=>{self.status=format!("Synced · revision {}",next.revision);if r.show!=next.show{self.selected=self.selected.filter(|i|*i<next.show.cues.len());remap_progress(&mut self.prefs,&r.id,&r.show,&next.show);self.prefs.histories.remove(&r.id);}self.base=Some(next.show.clone());*r=next;self.dirty=false;self.conflict=None;self.save_prefs();self.persist_draft();},Ok(MergeOutcome::Conflicts{record,conflicts})=>{self.status="Conflicting edits — review both versions".into();self.conflict=Some(PendingConflict{record,conflicts,choices:BTreeMap::new()});self.dirty=true;self.persist_draft();},Err((_,e))=>{self.status=e;self.persist_draft();}}
  }
  fn live_tick(&mut self,ctx:&egui::Context){
   if self.show_mode||self.discard.is_some()||self.conflict.is_some(){return;}
@@ -53,7 +53,7 @@ impl App{
   let live=r.show.live_sync.unwrap_or(false)||remote.as_ref().is_some_and(|x|x.show.live_sync.unwrap_or(false))||self.base.as_ref().is_some_and(|x|x.live_sync.unwrap_or(false));
   if !live{return}
   if self.dirty{if self.sync_due.is_none(){self.sync_due=Some(std::time::Instant::now()+std::time::Duration::from_millis(600));}if self.sync_due.is_some_and(|t|std::time::Instant::now()>=t){self.publish();}else{ctx.request_repaint_after(std::time::Duration::from_millis(600));}}
-  else if let Some(next)=remote{if next.revision!=r.revision{self.selected=self.selected.filter(|i|*i<next.show.cues.len());self.prefs.breaks.remove(&r.id);self.prefs.histories.remove(&r.id);self.base=Some(next.show.clone());self.draft=Some(next);self.status="Live update received".into();}}
+  else if let Some(next)=remote{if next.revision!=r.revision{self.selected=self.selected.filter(|i|*i<next.show.cues.len());remap_progress(&mut self.prefs,&r.id,&r.show,&next.show);self.prefs.histories.remove(&r.id);self.base=Some(next.show.clone());self.draft=Some(next);self.status="Live update received".into();self.save_prefs();}}
  }
 
 }
@@ -77,7 +77,7 @@ impl eframe::App for App{
  if self.filters{field(ui,"Year",&mut self.year,false);field(ui,"Show type",&mut self.kind,false);egui::ComboBox::from_id_salt("sort").selected_text(["Name A–Z","Newest created","Oldest created","Year","Show type"][self.sort]).show_ui(ui,|ui|{for (i,label) in ["Name A–Z","Newest created","Oldest created","Year","Show type"].iter().enumerate(){ui.selectable_value(&mut self.sort,i,*label);}});if ui.button(icon_text(icons::X,"Clear filters")).clicked(){self.year.clear();self.kind.clear();}}
  ui.separator();let mut shows=self.data.lock().unwrap().shows.clone();shows.retain(|r|(self.year.is_empty()||r.show.show_year.contains(&self.year))&&(self.kind.is_empty()||r.show.show_type.to_lowercase().contains(&self.kind.to_lowercase()))&&format!("{} {} {}",r.show.name,r.show.show_year,r.show.show_type).to_lowercase().contains(&self.search.to_lowercase()));match self.sort{1=>shows.sort_by_key(|r|std::cmp::Reverse(r.show.created_at)),2=>shows.sort_by_key(|r|(r.show.created_at.is_none(),r.show.created_at)),3=>shows.sort_by_key(|r|std::cmp::Reverse(r.show.show_year.clone())),4=>shows.sort_by_key(|r|r.show.show_type.to_lowercase()),_=>shows.sort_by_key(|r|r.show.name.to_lowercase())}
  egui::ScrollArea::vertical().id_salt("library_scroll").show(ui,|ui|{if let Some(r)=&self.draft{if r.revision==0{ui.strong(if r.show.name.is_empty(){"New show (draft)".into()}else{format!("{} (draft)",r.show.name)});}}
- if shows.is_empty(){ui.label("Create a show or send one from your iPad.");}for r in shows{let chosen=self.draft.as_ref().is_some_and(|x|x.id==r.id);if ui.add_sized([ui.available_width(),64.],egui::Button::new(format!("{}\n{} cues · {}",r.show.name,r.show.cues.len(),r.show.show_year)).selected(chosen).wrap()).clicked()&&!chosen{self.select(Some(r));}}});
+ if shows.is_empty(){ui.label("Create a show or send one from your iPad.");}for r in shows{let chosen=self.draft.as_ref().is_some_and(|x|x.id==r.id);if ui.add_sized([ui.available_width(),64.],egui::Button::new(format!("{}\n{} cues · {} · {}",r.show.name,r.show.cues.len(),r.show.show_year,if r.show.live_sync.unwrap_or(false){"Live"}else{"Manual"})).selected(chosen).wrap()).clicked()&&!chosen{self.select(Some(r));}}});
  });
  egui::CentralPanel::default().frame(theme::panel(p)).show(ctx,|ui|{
  if self.draft.is_none(){ui.vertical_centered(|ui|{ui.add_space(80.);ui.heading("Your cue sheets");ui.label("Choose a show on the left, or create a new one.");if primary(ui,&icon_text(icons::PLUS,"Create show")).clicked(){self.select(Some(Record{id:id(),revision:0,show:Show{created_at:Some(now()),act_count:Some(2),..Default::default()}}))}});return;}
@@ -177,6 +177,7 @@ impl eframe::App for App{
  if self.discard.is_some(){egui::Window::new("Unsaved changes").collapsible(false).show(ctx,|ui|{ui.label("Discard this unpublished draft?");if ui.button(icon_text(icons::TRASH,"Discard")).clicked(){let next=self.discard.take().flatten();self.dirty=false;self.persist_draft();self.select(next)}if ui.button(icon_text(icons::X,"Cancel")).clicked(){self.discard=None}});}
  }
 }
+fn remap_progress(prefs:&mut Preferences,id:&str,old:&Show,next:&Show){let p=prefs.progress.get(id).copied().unwrap_or(0);let resume=if p>=old.cues.len(){if old.cues.is_empty(){0}else{next.cues.len()}}else{let cue=&old.cues[p];let mut matches=next.cues.iter().enumerate().filter(|(_,c)|*c==cue);match (matches.next(),matches.next()){(Some((i,_)),None)=>i,_=>p.min(next.cues.len())}};prefs.progress.insert(id.into(),resume);prefs.breaks.remove(id);}
 fn conflict_summary(v:&serde_json::Value)->String{if v.is_null(){return "Deleted".into()}if let Some(s)=v.as_str(){return s.into()}serde_json::to_string_pretty(v).unwrap_or_default()}
 fn main()->eframe::Result<()>{
  let path=dirs::home_dir().unwrap_or_else(||PathBuf::from(".")).join(".cuesheet").join("library.json");
