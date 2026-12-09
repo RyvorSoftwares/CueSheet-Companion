@@ -9,7 +9,7 @@ use serde::{Serialize,Deserialize};
 #[derive(Clone,Default,Serialize,Deserialize)]struct EditHistory{undo:Vec<Show>,redo:Vec<Show>}
 #[derive(Default,Serialize,Deserialize)]struct Preferences{#[serde(default)] dark:Option<bool>,#[serde(default)] progress:BTreeMap<String,usize>,#[serde(default)] operators:BTreeMap<String,u32>,#[serde(default)] hide_others:BTreeMap<String,bool>,#[serde(default)] histories:BTreeMap<String,EditHistory>,#[serde(default)] breaks:BTreeMap<String,usize>}
 
-struct App{data:Arc<Mutex<Library>>,path:PathBuf,draft:Option<Record>,dirty:bool,status:String,ip:String,port:u16,search:String,discard:Option<Option<Record>>,prefs:Preferences,prefs_path:PathBuf,drag:Option<usize>,show_mode:bool,sort:usize,year:String,kind:String,selected:Option<usize>,details:bool,pair_open:bool,filters:bool,network_error:Option<String>}
+struct App{data:Arc<Mutex<Library>>,path:PathBuf,draft:Option<Record>,dirty:bool,status:String,ip:String,port:u16,search:String,discard:Option<Option<Record>>,prefs:Preferences,prefs_path:PathBuf,drag:Option<usize>,show_mode:bool,sort:usize,year:String,kind:String,selected:Option<usize>,details:bool,pair_open:bool,filters:bool,network_error:Option<String>,scene_act:u32,scene_code:String,scene_label:String,scene_choice:Option<SceneSection>}
 impl App{
  fn save_prefs(&self){if let Ok(bytes)=serde_json::to_vec(&self.prefs){if bytes.len()<=6*1024*1024{let _=std::fs::write(&self.prefs_path,bytes);}}}
  fn history_step(&mut self,redo:bool){if let Some(r)=&mut self.draft{let h=self.prefs.histories.entry(r.id.clone()).or_default();let (from,to)=if redo{(&mut h.redo,&mut h.undo)}else{(&mut h.undo,&mut h.redo)};if let Some(s)=from.pop(){to.push(r.show.clone());r.show=s;self.selected=self.selected.filter(|i|*i<r.show.cues.len());self.prefs.breaks.remove(&r.id);self.dirty=true;self.save_prefs();}}}
@@ -33,7 +33,7 @@ impl App{
  });
  if before!=(p,operator,hide,pause){if pause{self.prefs.breaks.insert(id.clone(),p);}else{self.prefs.breaks.remove(&id);}self.prefs.progress.insert(id.clone(),p);self.prefs.operators.insert(id.clone(),operator);self.prefs.hide_others.insert(id,hide);self.save_prefs();}
  }
- fn select(&mut self,r:Option<Record>){if self.dirty{self.discard=Some(r)}else{if let Some(next)=&r{if self.draft.as_ref().is_none_or(|old|old.id!=next.id||old.revision!=next.revision){self.prefs.histories.remove(&next.id);}}self.selected=r.as_ref().and_then(|x|(!x.show.cues.is_empty()).then_some(0));self.details=r.as_ref().is_some_and(|x|x.show.cues.is_empty());self.draft=r;self.status.clear();self.drag=None;}}
+ fn select(&mut self,r:Option<Record>){if self.dirty{self.discard=Some(r)}else{if let Some(next)=&r{if self.draft.as_ref().is_none_or(|old|old.id!=next.id||old.revision!=next.revision){self.prefs.histories.remove(&next.id);}}self.selected=r.as_ref().and_then(|x|(!x.show.cues.is_empty()).then_some(0));self.details=r.as_ref().is_some_and(|x|x.show.cues.is_empty());self.scene_choice=None;self.draft=r;self.status.clear();self.drag=None;}}
  fn publish(&mut self){if let Some(r)=&mut self.draft{r.show.cues.sort_by_key(|c|(c.act,c.scene));let mut data=self.data.lock().unwrap();let server_id=data.server_id.clone();match publish(&mut data,&self.path,Publish{id:r.id.clone(),expected_revision:r.revision,server_id,show:r.show.clone()}){Ok(next)=>{self.status=format!("Published revision {}. Ready to download on iPad.",next.revision);*r=next;self.dirty=false},Err((_,e))=>self.status=e}}}
 }
 
@@ -43,7 +43,7 @@ fn primary(ui:&mut egui::Ui,label:&str)->egui::Response{
 fn field(ui:&mut egui::Ui,label:&str,value:&mut String,multi:bool)->bool{
  ui.strong(label);let edit=if multi{egui::TextEdit::multiline(value).desired_rows(3)}else{egui::TextEdit::singleline(value)};ui.add(edit.desired_width(f32::INFINITY)).changed()
 }
-fn sections(s:&Show)->Vec<(u32,u32)>{let mut v:Vec<_>=s.cues.iter().map(|c|(c.act,c.scene)).collect();v.sort_unstable();v.dedup();v}
+fn sections(s:&Show)->Vec<(u32,SceneId)>{scene_plan(s).into_iter().map(|p|(p.act,p.scene)).collect()}
 fn summary(c:&Cue,quantity:u32)->String{let v:Vec<_>=(1..=quantity.min(3)).filter_map(|i|c.positions.get(&i.to_string()).filter(|p|!p.action.is_empty()).map(|p|format!("{i}: {}",p.action))).collect();if v.is_empty(){"No action recorded".into()}else{v.join(" · ")}}
 impl eframe::App for App{
  fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
@@ -72,15 +72,20 @@ impl eframe::App for App{
  ui.menu_button(icon_text(icons::DOTS_THREE,"More"),|ui|{if ui.button(icon_text(icons::ARROWS_CLOCKWISE,"Reload latest")).clicked(){let latest=self.draft.as_ref().and_then(|r|self.data.lock().unwrap().shows.iter().find(|x|x.id==r.id).cloned());if latest.is_some(){self.select(latest)}ui.close_menu();}if ui.button(icon_text(icons::COPY,"Duplicate show")).clicked(){if let Some(r)=&self.draft{let mut copy=r.clone();copy.id=id();copy.revision=0;copy.show.name.push_str(" (copy)");self.select(Some(copy));}ui.close_menu();}});
  });
  ui.separator();
- let r=self.draft.as_mut().unwrap();let original=r.show.clone();let s=&mut r.show;let mut changed=false;let mut selected=self.selected;let mut drag=self.drag;let mut drop_target=None;let mut movement=None;let mut delete=None;
+ let r=self.draft.as_mut().unwrap();let original=r.show.clone();let s=&mut r.show;let mut changed=false;let mut selected=self.selected;let mut drag=self.drag;let mut drop_target=None;let mut movement=None;let mut move_section=None;let mut delete=None;
  if self.details{egui::Frame::group(ui.style()).show(ui,|ui|{
  ui.columns(2,|cols|{changed|=field(&mut cols[0],"Show name",&mut s.name,false);changed|=field(&mut cols[1],"Show type",&mut s.show_type,false);changed|=field(&mut cols[0],"Show year",&mut s.show_year,false);changed|=field(&mut cols[1],"Position type",&mut s.position_type,false);});
  ui.horizontal(|ui|{ui.label("Number of positions");changed|=ui.add(egui::DragValue::new(&mut s.quantity).range(0..=24)).changed();if ui.button(icon_text(icons::CHECK,"Done")).clicked(){self.details=false;}});
  });}
- let (act,scene)=selected.and_then(|i|s.cues.get(i)).or_else(||s.cues.last()).map(|c|(c.act,c.scene)).unwrap_or((1,1));let empty=s.cues.is_empty();
- ui.horizontal(|ui|{ui.add_enabled_ui(s.quantity>0&&!s.position_type.trim().is_empty(),|ui|{
- for (label,a,b) in [("+ Cue",act,scene),("+ Scene",act,if empty{1}else{(s.cues.iter().filter(|c|c.act==act).map(|c|c.scene).max().unwrap_or(0)+1).min(999)}),("+ Act",if empty{1}else{(s.cues.iter().map(|c|c.act).max().unwrap_or(0)+1).min(999)},1)]{if ui.button(icon_text(icons::PLUS,label.trim_start_matches("+ "))).clicked(){add_cue(s,a,b);selected=s.cues.iter().rposition(|c|(c.act,c.scene)==(a,b));changed=true;}}
- });});
+ ui.collapsing("Manage acts & scenes",|ui|{
+  ui.horizontal(|ui|{ui.label("Act");ui.add(egui::DragValue::new(&mut self.scene_act).range(1..=999));ui.add(egui::TextEdit::singleline(&mut self.scene_code).hint_text("Scene e.g. 7A").desired_width(100.));ui.add(egui::TextEdit::singleline(&mut self.scene_label).hint_text("Optional name").desired_width(160.));if ui.button(icon_text(icons::PLUS,"Add scene")).clicked(){
+   if let Some(scene)=SceneId::parse(&self.scene_code){let section=SceneSection{act:self.scene_act,scene};let mut plan=scene_plan(s);if plan.contains(&section){self.status="Scene already exists".into();}else if plan.len()>=5000||self.scene_label.chars().count()>512{self.status="Scene limit or name length exceeded".into();}else{plan.push(section);plan.sort();s.scene_plan=Some(plan);if !self.scene_label.trim().is_empty(){s.scene_names.get_or_insert_with(BTreeMap::new).insert(format!("{}/{}",section.act,section.scene),self.scene_label.trim().into());}self.scene_choice=Some(section);self.scene_code.clear();self.scene_label.clear();changed=true;}}else{self.status="Use 1–16 letters/digits; numeric-only scenes 1–999".into();}
+  }});
+  let mut remove=None;egui::ScrollArea::vertical().id_salt("scene_plan").max_height(160.).show(ui,|ui|{for section in scene_plan(s){ui.push_id((section.act,section.scene),|ui|{ui.horizontal(|ui|{let count=s.cues.iter().filter(|c|c.act==section.act&&c.scene==section.scene).count();ui.label(format!("Act {} · Scene {} ({count} cues)",section.act,section.scene));let key=format!("{}/{}",section.act,section.scene);let mut name=s.scene_names.as_ref().and_then(|m|m.get(&key)).cloned().unwrap_or_default();if ui.add(egui::TextEdit::singleline(&mut name).hint_text("Scene name").desired_width(130.)).changed(){let names=s.scene_names.get_or_insert_with(BTreeMap::new);if name.trim().is_empty(){names.remove(&key);}else{names.insert(key,name);}changed=true;}if ui.add_enabled(count==0,egui::Button::new(icon_text(icons::TRASH,"Remove"))).clicked(){remove=Some(section);}});});}});
+  if let Some(section)=remove{let mut plan=scene_plan(s);plan.retain(|p|*p!=section);s.scene_plan=Some(plan);if let Some(names)=&mut s.scene_names{names.remove(&format!("{}/{}",section.act,section.scene));}if self.scene_choice==Some(section){self.scene_choice=None;}changed=true;}
+ });
+ let plan=scene_plan(s);if !plan.is_empty()&&self.scene_choice.is_none_or(|p|!plan.contains(&p)){self.scene_choice=selected.and_then(|i|s.cues.get(i)).map(|c|SceneSection{act:c.act,scene:c.scene}).or_else(||plan.first().copied());}
+ ui.horizontal(|ui|{egui::ComboBox::from_id_salt("new_cue_scene").selected_text(self.scene_choice.map(|p|scene_title(s,p.act,p.scene)).unwrap_or_else(||"Create a scene first".into())).show_ui(ui,|ui|{for section in &plan{ui.selectable_value(&mut self.scene_choice,Some(*section),scene_title(s,section.act,section.scene));}});if ui.add_enabled(s.quantity>0&&!s.position_type.trim().is_empty()&&self.scene_choice.is_some(),egui::Button::new(icon_text(icons::PLUS,"Cue"))).clicked(){if let Some(p)=self.scene_choice{add_cue(s,p.act,p.scene);selected=s.cues.iter().rposition(|c|(c.act,c.scene)==(p.act,p.scene));changed=true;}}});
  let all_sections=sections(s);let n=s.cues.len();let panel_height=ui.available_height().max(100.);
  ui.columns(2,|cols|{
  cols[0].heading(icon_text(icons::LIST_BULLETS,"Cues"));cols[0].label("Drag a handle to move a cue.");
@@ -97,7 +102,7 @@ impl eframe::App for App{
  egui::ScrollArea::vertical().id_salt("cue_inspector").max_height(panel_height-35.).show(&mut cols[1],|ui|{
  if let Some(k)=selected.filter(|k|*k<s.cues.len()){
  let (a,b)=(s.cues[k].act,s.cues[k].scene);ui.strong(format!("Cue {} · {}",k+1,scene_title(s,a,b)));
- ui.horizontal_wrapped(|ui|{if ui.add_enabled(k>0,egui::Button::new(icon_text(icons::ARROW_UP,"Move up"))).clicked(){movement=Some((k,k-1));}if ui.add_enabled(k+1<n,egui::Button::new(icon_text(icons::ARROW_DOWN,"Move down"))).clicked(){movement=Some((k,k+1));}ui.menu_button(icon_text(icons::FOLDER_OPEN,"Move to scene"),|ui|{for &(x,y) in &all_sections{if (x,y)==(a,b){continue}if ui.button(scene_title(s,x,y)).clicked(){if let Some(dest)=s.cues.iter().rposition(|c|(c.act,c.scene)==(x,y)){movement=Some((k,dest));}ui.close_menu();}}});if ui.button(icon_text(icons::TRASH,"Delete cue")).clicked(){delete=Some(k)}});
+ ui.horizontal_wrapped(|ui|{if ui.add_enabled(k>0,egui::Button::new(icon_text(icons::ARROW_UP,"Move up"))).clicked(){movement=Some((k,k-1));}if ui.add_enabled(k+1<n,egui::Button::new(icon_text(icons::ARROW_DOWN,"Move down"))).clicked(){movement=Some((k,k+1));}ui.menu_button(icon_text(icons::FOLDER_OPEN,"Move to scene"),|ui|{for &(x,y) in &all_sections{if (x,y)==(a,b){continue}if ui.button(scene_title(s,x,y)).clicked(){move_section=Some((k,x,y));ui.close_menu();}}});if ui.button(icon_text(icons::TRASH,"Delete cue")).clicked(){delete=Some(k)}});
  let key=format!("{a}/{b}");let mut name=s.scene_names.as_ref().and_then(|m|m.get(&key)).cloned().unwrap_or_default();if field(ui,"Scene label",&mut name,false){let names=s.scene_names.get_or_insert_with(BTreeMap::new);if name.trim().is_empty(){names.remove(&key);}else{names.insert(key,name);}changed=true;}
  ui.separator();let c=&mut s.cues[k];changed|=field(ui,"Shared trigger / standby",&mut c.trigger,true);
  for p in 1..=s.quantity{ui.separator();ui.heading(format!("{} {p}",s.position_type));let key=p.to_string();let mut v=c.positions.get(&key).cloned().unwrap_or_default();let edit=field(ui,"Action",&mut v.action,false)|field(ui,"Notes",&mut v.notes,true);if edit{c.positions.insert(key,v);changed=true;}}
@@ -105,8 +110,9 @@ impl eframe::App for App{
  });
  });
  if ui.input(|i|i.pointer.any_released()){if let (Some(a),Some(b))=(drag,drop_target){movement=Some((a,b));}drag=None;}
- if let Some(k)=delete{s.cues.remove(k);selected=if s.cues.is_empty(){None}else{Some(k.min(s.cues.len()-1))};changed=true;}
- else if let Some((a,b))=movement{if move_cue(s,a,b){selected=Some(b);changed=true;}}
+ if let Some(k)=delete{retain_plan(s);s.cues.remove(k);selected=if s.cues.is_empty(){None}else{Some(k.min(s.cues.len()-1))};changed=true;}
+ else if let Some((k,a,b))=move_section{retain_plan(s);let mut cue=s.cues.remove(k);cue.act=a;cue.scene=b;let dest=s.cues.partition_point(|c|(c.act,c.scene)<=(a,b));s.cues.insert(dest,cue);selected=Some(dest);changed=true;}
+ else if let Some((a,b))=movement{retain_plan(s);if move_cue(s,a,b){selected=Some(b);changed=true;}}
  self.selected=selected;self.drag=drag;
  if changed&&original!=r.show{if original.cues!=r.show.cues{self.prefs.breaks.remove(&r.id);}let h=self.prefs.histories.entry(r.id.clone()).or_default();h.undo.push(original);if h.undo.len()>30{h.undo.remove(0);}h.redo.clear();self.dirty=true;self.save_prefs();}
  });
@@ -127,7 +133,7 @@ fn main()->eframe::Result<()>{
  let path=dirs::home_dir().unwrap_or_else(||PathBuf::from(".")).join(".cuesheet").join("library.json");
  let (data,status)=match load(&path){Ok(d)=>(d,String::new()),Err(e)=>{return eframe::run_native("CueSheet error",eframe::NativeOptions::default(),Box::new(move |_|Ok(Box::new(ErrorApp(e)))))}};
  let data=Arc::new(Mutex::new(data));let network_error=start_server(data.clone(),path.clone(),PORT).err();let status=network_error.clone().unwrap_or(status);
- let prefs_path=path.with_file_name("preferences.json");let prefs=std::fs::read(&prefs_path).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();let app=App{data,path,draft:None,dirty:false,status,ip:local_ip().map(|i|i.to_string()).unwrap_or_default(),port:PORT,search:String::new(),discard:None,prefs,prefs_path,drag:None,show_mode:false,sort:0,year:String::new(),kind:String::new(),selected:None,details:false,pair_open:false,filters:false,network_error};
+ let prefs_path=path.with_file_name("preferences.json");let prefs=std::fs::read(&prefs_path).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();let app=App{data,path,draft:None,dirty:false,status,ip:local_ip().map(|i|i.to_string()).unwrap_or_default(),port:PORT,search:String::new(),discard:None,prefs,prefs_path,drag:None,show_mode:false,sort:0,year:String::new(),kind:String::new(),selected:None,details:false,pair_open:false,filters:false,network_error,scene_act:1,scene_code:String::new(),scene_label:String::new(),scene_choice:None};
  eframe::run_native("CueSheet Companion",eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1150.,800.]),..Default::default()},Box::new(move |cc|{install_icons(&cc.egui_ctx);Ok(Box::new(app))}))
 }
 struct ErrorApp(String);

@@ -1,3 +1,7 @@
+# CueSheet Companion 1.12.0
+
+Supports alphanumeric scene IDs and independent scene planning. Manage acts & scenes creates, labels and removes empty scenes; choose a scene before adding a cue. Move to scene also accepts empty scenes. Numeric JSON remains compatible and scenePlan is optional; older companions cannot read alpha IDs. Update both devices for full wireless sync. Pairing and revision handling unchanged. The cue tree shows occupied scenes; planned empty scenes appear in the planner. Tests cover natural ordering and serialization.
+
 # CueSheet Companion 1.9.1
 
 Uses the Phosphor Regular icon pack across editor tools, navigation, pairing, appearance, and cue drag handles. Text labels are retained. Pairing help explains private-network reachability and work/guest Wi-Fi isolation. Existing local sync API, data format, and pairing details are unchanged. Icon font is bundled by egui-phosphor (Phosphor Icons MIT; wrapper MIT/Apache-2.0).
