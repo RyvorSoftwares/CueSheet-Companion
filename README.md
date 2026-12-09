@@ -1,3 +1,7 @@
+# CueSheet Companion 1.15.0
+
+Desktop administration workspace with full-width act, scene and cue rows (no cumulative disclosure indentation), right-side reorder grips, separate Cues / Show settings / Acts & scenes workspaces, and the exact iPad semantic colours and shared 16/12/8 spacing, 44pt controls and 48pt fields. Empty acts and scenes are visible. Existing pairing, sync format, draft editing, undo/redo and playback behaviour are retained. Headless UI tests check the shared palette and row geometry. Physical desktop rendering still needs visual review. Minimum viewport 1000 × 650 logical points.
+
 # CueSheet Companion 1.14.0
 
 Supports explicit act count, including acts with no scenes. Select an act in the planner to create its scenes. Numeric/alpha scenes and existing show records remain compatible; legacy publishes preserve a stored act count. The count cannot be smaller than the highest planned act. Update iPad and desktop for full synchronisation.
