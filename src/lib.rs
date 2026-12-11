@@ -41,8 +41,21 @@ pub fn required_acts(s:&Show)->u32{scene_plan(s).iter().map(|p|p.act).max().unwr
 pub fn act_count(s:&Show)->u32{s.act_count.unwrap_or(1).max(required_acts(s))}
 pub fn retain_plan(s:&mut Show){s.scene_plan=Some(scene_plan(s));}
 
+/// The stage map is always viewed from the audience. Stage left is the actor's left.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub enum Entrance{HouseLeft,HouseRight,AuditoriumLeft,AuditoriumRight,StageLeft,StageRight}
+impl Entrance{
+ pub const ALL:[Self;6]=[Self::HouseLeft,Self::HouseRight,Self::AuditoriumLeft,Self::AuditoriumRight,Self::StageLeft,Self::StageRight];
+ pub fn label(self)->&'static str{match self{Self::HouseLeft=>"House left",Self::HouseRight=>"House right",Self::AuditoriumLeft=>"Auditorium left",Self::AuditoriumRight=>"Auditorium right",Self::StageLeft=>"Stage left",Self::StageRight=>"Stage right"}}
+ pub fn arrow(self)->([f32;2],[f32;2]){match self{
+ Self::HouseLeft=>([0.04,0.59],[0.38,0.59]),Self::HouseRight=>([0.96,0.59],[0.62,0.59]),
+ Self::AuditoriumLeft=>([0.35,0.91],[0.35,0.52]),Self::AuditoriumRight=>([0.65,0.91],[0.65,0.52]),
+ Self::StageLeft=>([0.96,0.35],[0.62,0.35]),Self::StageRight=>([0.04,0.35],[0.38,0.35])}}
+}
+
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
-pub struct Cue {pub act:u32,pub scene:SceneId,pub trigger:String,pub positions:BTreeMap<String,Position>}
+pub struct Cue {pub act:u32,pub scene:SceneId,pub trigger:String,pub positions:BTreeMap<String,Position>,#[serde(default,skip_serializing_if="Option::is_none")] pub entrance:Option<Entrance>}
 #[derive(Clone,Debug,Default,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase")]
 pub struct Show {pub name:String,pub show_year:String,pub show_type:String,pub position_type:String,pub quantity:u32,#[serde(skip_serializing_if="Option::is_none")] pub created_at:Option<u64>,pub cues:Vec<Cue>,#[serde(default,skip_serializing_if="Option::is_none")] pub scene_names:Option<BTreeMap<String,String>>,#[serde(default,skip_serializing_if="Option::is_none")] pub scene_plan:Option<Vec<SceneSection>>,#[serde(default,skip_serializing_if="Option::is_none")] pub act_count:Option<u32>,#[serde(default,skip_serializing_if="Option::is_none")] pub live_sync:Option<bool>}
@@ -75,7 +88,7 @@ pub fn step_next(cues:&[Cue],p:&mut usize,pause:&mut bool){if *pause{*pause=fals
 pub fn step_back(cues:&[Cue],p:&mut usize,pause:&mut bool){if *pause{*pause=false;}else if *p>0{*p-=1;*pause=act_break(cues,*p);}}
 pub fn scene_title(s:&Show,a:u32,b:SceneId)->String{let key=format!("{a}/{b}");let name=s.scene_names.as_ref().and_then(|m|m.get(&key)).filter(|x|!x.is_empty());match name{Some(n)=>format!("Act {a} · Scene {b} · {n}"),None=>format!("Act {a} · Scene {b}")}}
 pub fn move_cue(s:&mut Show,from:usize,to:usize)->bool{if from==to||from>=s.cues.len()||to>=s.cues.len(){return false}let (a,b)=(s.cues[to].act,s.cues[to].scene);let mut cue=s.cues.remove(from);cue.act=a;cue.scene=b;s.cues.insert(to,cue);true}
-pub fn add_cue(s:&mut Show,act:u32,scene:SceneId){let mut positions=BTreeMap::new();for i in 1..=s.quantity.min(24){let key=i.to_string();let action=s.cues.iter().rev().filter(|c|(c.act,c.scene)<=(act,scene)).filter_map(|c|c.positions.get(&key)).find(|p|!p.action.is_empty()).map(|p|p.action.clone()).unwrap_or_default();positions.insert(key,Position{action,notes:String::new()});}s.cues.push(Cue{act,scene,trigger:String::new(),positions});s.cues.sort_by_key(|c|(c.act,c.scene));retain_plan(s);}
+pub fn add_cue(s:&mut Show,act:u32,scene:SceneId){let mut positions=BTreeMap::new();for i in 1..=s.quantity.min(24){let key=i.to_string();let action=s.cues.iter().rev().filter(|c|(c.act,c.scene)<=(act,scene)).filter_map(|c|c.positions.get(&key)).find(|p|!p.action.is_empty()).map(|p|p.action.clone()).unwrap_or_default();positions.insert(key,Position{action,notes:String::new()});}s.cues.push(Cue{act,scene,trigger:String::new(),positions,entrance:None});s.cues.sort_by_key(|c|(c.act,c.scene));retain_plan(s);}
 fn new_key()->String{let mut b=[0u8;16];rand::thread_rng().fill_bytes(&mut b);b.iter().map(|v|format!("{v:02x}")).collect()}
 pub fn pairing_code(ip:Ipv4Addr,port:u16,key:&str)->Option<String>{
  if !private_ip(ip)||port==0||key.len()!=32||!key.is_ascii(){return None}
@@ -112,7 +125,7 @@ pub fn start_server(data:Arc<Mutex<Library>>,path:PathBuf,port:u16)->Result<(),S
  let valid_key={let d=data.lock().unwrap();req.headers().iter().find(|h|h.field.equiv("X-CueSheet-Key")).is_some_and(|h|bool::from(h.value.as_str().as_bytes().ct_eq(d.key.as_bytes())))};
  let (status,value)=if !remote_ok||!valid_key{(401,serde_json::json!({"error":"Pairing key rejected"}))}
  else if req.url()!="/api/shows"{(404,serde_json::json!({"error":"Not found"}))}
- else if req.method()==&Method::Get{let d=data.lock().unwrap();(200,serde_json::json!({"serverId":d.server_id,"shows":d.shows,"syncProtocol":2}))}
+ else if req.method()==&Method::Get{let d=data.lock().unwrap();(200,serde_json::json!({"serverId":d.server_id,"shows":d.shows,"syncProtocol":3}))}
  else if req.method()==&Method::Post{
   let valid_len=req.body_length().is_some_and(|n|n>0&&n<=MAX_BYTES);
   if !valid_len{(400,serde_json::json!({"error":"Invalid size"}))}else{let mut bytes=Vec::new();let read=std::io::Read::take(req.as_reader(),(MAX_BYTES+1) as u64).read_to_end(&mut bytes);
@@ -128,6 +141,7 @@ use std::io::Read;
  #[test]fn act_intermission(){let mut s=Show{quantity:1,..Default::default()};add_cue(&mut s,1,SceneId::parse("1").unwrap());add_cue(&mut s,1,SceneId::parse("2").unwrap());add_cue(&mut s,2,SceneId::parse("1").unwrap());let(mut p,mut pause)=(0,false);step_next(&s.cues,&mut p,&mut pause);assert_eq!((p,pause),(1,false));step_next(&s.cues,&mut p,&mut pause);assert_eq!((p,pause),(1,true));step_next(&s.cues,&mut p,&mut pause);assert_eq!((p,pause),(2,false));step_back(&s.cues,&mut p,&mut pause);assert_eq!((p,pause),(1,true));step_back(&s.cues,&mut p,&mut pause);assert_eq!((p,pause),(1,false));}
  #[test]fn scene_catalogue_wire(){let ids=["7","7A","7B","8","9","10"];let v:Vec<_>=ids.iter().map(|s|SceneId::parse(s).unwrap()).collect();assert!(v.windows(2).all(|w|w[0]<w[1]));assert!(SceneId::parse("7/A").is_none());assert_eq!(serde_json::to_string(&v[0]).unwrap(),"7");assert_eq!(serde_json::to_string(&v[1]).unwrap(),"\"7A\"");let mut s=Show{name:"Test".into(),position_type:"Spot".into(),quantity:1,scene_plan:Some(vec![SceneSection{act:1,scene:v[1]},SceneSection{act:1,scene:v[2]}]),..Default::default()};add_cue(&mut s,1,v[1]);assert!(valid_show(&s));let round:Show=serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();assert_eq!(s,round);s.cues.clear();assert_eq!(scene_plan(&s).len(),2);assert!(valid_show(&s));}
  #[test]fn act_count_wire_and_legacy(){let mut s=Show{name:"Test".into(),position_type:"Spot".into(),quantity:1,act_count:Some(3),..Default::default()};assert_eq!(act_count(&s),3);let json=serde_json::to_string(&s).unwrap();assert!(json.contains("\"actCount\":3"));let round:Show=serde_json::from_str(&json).unwrap();assert_eq!(round.act_count,Some(3));let dir=tempfile::tempdir().unwrap();let path=dir.path().join("library.json");let mut d=load(&path).unwrap();let server_id=d.server_id.clone();let key=id();let first=publish(&mut d,&path,Publish{id:key.clone(),expected_revision:0,server_id:server_id.clone(),show:s.clone()}).unwrap();s.act_count=None;assert_eq!(publish(&mut d,&path,Publish{id:key,expected_revision:first.revision,server_id,show:s.clone()}).unwrap().show.act_count,Some(3));add_cue(&mut s,2,SceneId::parse("7A").unwrap());assert_eq!(act_count(&s),2);s.act_count=Some(1);assert!(!valid_show(&s));}
+ #[test]fn entrance_geometry_and_wire(){for (i,e) in Entrance::ALL.into_iter().enumerate(){let(a,b)=e.arrow();assert!((0.24..0.76).contains(&b[0])&&(0.24..0.70).contains(&b[1]));if i==2||i==3{assert!(a[1]>0.70&&a[1]>b[1]);}assert_eq!(serde_json::from_str::<Entrance>(&serde_json::to_string(&e).unwrap()).unwrap(),e);}assert!(Entrance::StageLeft.arrow().0[0]>0.76);assert!(Entrance::StageRight.arrow().0[0]<0.24);assert_eq!(serde_json::to_string(&Entrance::AuditoriumLeft).unwrap(),"\"auditoriumLeft\"");let mut s=Show{name:"Test".into(),position_type:"Spot".into(),quantity:1,..Default::default()};add_cue(&mut s,1,SceneId::parse("1").unwrap());assert!(!serde_json::to_string(&s).unwrap().contains("entrance"));s.cues[0].entrance=Some(Entrance::StageLeft);let round:Show=serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();assert_eq!(round,s);}
  #[test]fn code(){assert_eq!(pairing_code("192.168.1.10".parse().unwrap(),8765,"00112233445566778899aabbccddeeff").unwrap(),"CS1-wKgBCiI9ABEiM0RVZneImaq7zN3u_w");assert!(pairing_code("8.8.8.8".parse().unwrap(),8765,"00112233445566778899aabbccddeeff").is_none());}
  #[test]fn revisions_and_inheritance(){let dir=tempfile::tempdir().unwrap();let path=dir.path().join("library.json");let mut d=load(&path).unwrap();let mut s=Show{name:"Test".into(),position_type:"Follow Spot".into(),quantity:2,..Default::default()};add_cue(&mut s,1,SceneId::parse("1").unwrap());s.cues[0].positions.get_mut("2").unwrap().action="On comics".into();add_cue(&mut s,1,SceneId::parse("2").unwrap());assert_eq!(s.cues[1].positions["2"].action,"On comics");assert_eq!(s.cues[1].trigger,"");let key=id();let p=||Publish{id:key.clone(),expected_revision:0,server_id:d.server_id.clone(),show:s.clone()};let first=p();let stale=p();assert_eq!(publish(&mut d,&path,first).unwrap().revision,1);assert_eq!(publish(&mut d,&path,stale).unwrap_err().0,409);assert_eq!(load(&path).unwrap().shows,d.shows);}
 }

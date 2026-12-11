@@ -68,3 +68,15 @@ pub fn cue_row(ui:&mut egui::Ui,id:egui::Id,title:&str,detail:&str,selected:bool
  #[test]fn ipad_palette(){let d=palette(true);let l=palette(false);assert_eq!(d.canvas,rgb(0x141719));assert_eq!(d.surface,rgb(0x202427));assert_eq!(d.accent,rgb(0x7CD8CC));assert_eq!(l.canvas,rgb(0xF2F4F5));assert_eq!(l.accent,rgb(0x17686D));assert_eq!(primary_fill(),rgb(0x21676D));assert_eq!((PAD,GAP,RADIUS,CONTROL,FIELD,NAV),(16,12.,8,44.,48.,60.));}
  #[test]fn rows_share_edges(){let ctx=egui::Context::default();apply(&ctx,true);let _=ctx.run(egui::RawInput::default(),|ctx|{egui::CentralPanel::default().show(ctx,|ui|{let a=disclosure(ui,egui::Id::new("act"),"Act 1","1 scene",true,true);let b=disclosure(ui,egui::Id::new("scene"),"Scene 7A","1 cue",false,true);let (_,_,c)=cue_row(ui,egui::Id::new("cue"),"Cue 1","Follow Spot 1: On",false,"::");assert_eq!(a.rect.left(),b.rect.left());assert_eq!(b.rect.left(),c.left());assert_eq!(a.rect.right(),c.right());});});}
 }
+
+pub fn entrance_map(ui:&mut egui::Ui,entrance:Option<cuesheet_companion::Entrance>){
+ let p=colors(ui);let width=ui.available_width().min(224.).max(40.);let height=112.;
+ let (rect,_)=ui.allocate_exact_size(egui::vec2(width,height),egui::Sense::hover());
+ let painter=ui.painter();painter.rect(rect,RADIUS,p.surface,egui::Stroke::new(1.,p.border),egui::StrokeKind::Inside);
+ let map=rect.shrink2(egui::vec2(6.,3.));let point=|x:f32,y:f32|egui::pos2(map.left()+x*map.width(),map.top()+y*map.height());
+ let stage=egui::Rect::from_min_max(point(0.24,0.24),point(0.76,0.70));painter.rect(stage,2.,p.raised,egui::Stroke::new(1.5,p.border),egui::StrokeKind::Inside);
+ painter.text(point(0.5,0.45),egui::Align2::CENTER_CENTER,"STAGE",FontId::proportional(12.),p.muted);
+ painter.text(point(0.5,0.96),egui::Align2::CENTER_CENTER,"AUDIENCE",FontId::proportional(10.),p.muted);
+ painter.text(point(0.5,0.10),egui::Align2::CENTER_CENTER,entrance.map(|e|e.label()).unwrap_or("No entrance selected"),FontId::proportional(14.),if entrance.is_some(){p.accent}else{p.muted});
+ if let Some(e)=entrance{let(a,b)=e.arrow();let from=point(a[0],a[1]);let to=point(b[0],b[1]);let v=to-from;let u=v.normalized();let n=egui::vec2(-u.y,u.x);let stroke=egui::Stroke::new(3.,p.accent);painter.line_segment([from,to],stroke);painter.line_segment([to-u*10.+n*6.,to],stroke);painter.line_segment([to,to-u*10.-n*6.],stroke);}
+}

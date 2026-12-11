@@ -1,3 +1,7 @@
+# CueSheet Companion 1.17.0
+
+Optional entrance locations and audience-view stage maps in cue details and show mode. Six directional locations; stage left is audience right. Auditorium arrows originate at the front. Entrance metadata is included in scene-level sync/merge; protocol 3 requires the matching iPad app. Existing cues remain valid without an entrance. Geometry, serialization and merge tests included.
+
 # CueSheet Companion 1.16.0
 
 Two-way sync protocol 2: stable sheet IDs, per-sheet live sync, common-revision three-way merge by scene and independent show metadata fields, explicit per-conflict choices. Concurrent changes within one scene are treated as one conflict (including cue ordering). Drafts persisted locally; unresolved conflicts never write to the shared library. While show mode is active incoming edits wait until editor returns. Sync now is direction-independent. Local HTTP on trusted Wi-Fi, no background service. Update both native apps; legacy Python companion is not compatible with protocol 2.
