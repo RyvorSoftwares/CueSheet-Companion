@@ -1,3 +1,7 @@
+# CueSheet Companion 1.19.0
+
+Optional default choice per crew variable. New cues snapshot each position's configured defaults; existing cues and explicit unassignment remain unchanged. Changing or removing definitions clears invalid defaults. Protocol 5 requires matching iPad version. Includes default snapshot and validation tests.
+
 # CueSheet Companion 1.18.0
 
 Crew positions, optional named people, per-position configurable choice variables and explicit per-cue assignment. Show mode filters to the selected position for configured crew sheets; preserves act boundaries. Follow spot defaults include edge and shot size. Role selection is a display filter, not access control. Protocol 4 requires matching iPad app. Tests cover role navigation, serialization and independent crew/scene merge. Physical UI and LAN testing pending.
