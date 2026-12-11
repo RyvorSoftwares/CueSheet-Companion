@@ -17,7 +17,7 @@ fn scenes(s:&Show)->BTreeMap<SceneSection,Scene>{
  for cue in &s.cues{out.entry(SceneSection{act:cue.act,scene:cue.scene}).or_insert_with(||Scene{planned:true,name:None,cues:vec![]}).cues.push(cue.clone());}
  out
 }
-fn canonical(mut s:Show)->Show{let count=act_count(&s);s.scene_plan=Some(scene_plan(&s));s.scene_names=Some(s.scene_names.unwrap_or_default());s.act_count=Some(count);s.live_sync=Some(s.live_sync.unwrap_or(false));s}
+fn canonical(mut s:Show)->Show{let count=act_count(&s);s.scene_plan=Some(scene_plan(&s));s.scene_names=Some(s.scene_names.unwrap_or_default());s.act_count=Some(count);s.live_sync=Some(s.live_sync.unwrap_or(false));s.crew=Some(s.crew.unwrap_or_default());s}
 struct Resolver<'a>{choices:&'a BTreeMap<String,String>,conflicts:Vec<Conflict>}
 impl Resolver<'_>{
  fn choose<T:Clone+PartialEq+Serialize>(&mut self,key:&str,title:&str,b:&T,l:&T,r:&T)->T{
@@ -32,7 +32,7 @@ pub fn merge(base:Option<&Show>,local:&Show,remote:&Show,choices:&BTreeMap<Strin
  let Some(base)=base else{let c=Conflict{key:"show".into(),title:"No shared revision — choose a starting version".into(),local:serde_json::to_value(&l).unwrap(),remote:serde_json::to_value(&r).unwrap()};return(if choices.get("show").is_some_and(|v|v=="remote"){r}else{l},vec![c])};
  let b=canonical(base.clone());let mut m=Resolver{choices,conflicts:vec![]};let mut out=b.clone();
  macro_rules! field {($f:ident,$key:literal,$title:literal)=>{out.$f=m.choose($key,$title,&b.$f,&l.$f,&r.$f);}}
- field!(name,"name","Show name");field!(show_year,"year","Show year");field!(show_type,"type","Show type");field!(position_type,"positionType","Position type");field!(quantity,"quantity","Number of positions");field!(created_at,"createdAt","Creation date");field!(act_count,"actCount","Number of acts");field!(live_sync,"liveSync","Live sync setting");
+ field!(name,"name","Show name");field!(show_year,"year","Show year");field!(show_type,"type","Show type");field!(position_type,"positionType","Position type");field!(quantity,"quantity","Number of positions");field!(created_at,"createdAt","Creation date");field!(act_count,"actCount","Number of acts");field!(live_sync,"liveSync","Live sync setting");field!(crew,"crew","Crew roles, people and variables");
  let (bs,ls,rs)=(scenes(&b),scenes(&l),scenes(&r));let keys:BTreeSet<_>=bs.keys().chain(ls.keys()).chain(rs.keys()).copied().collect();let mut plan=vec![];let mut names=BTreeMap::new();let mut cues=vec![];
  for section in keys{let key=format!("scene:{}/{}",section.act,section.scene);let title=format!("Act {} · Scene {}",section.act,section.scene);let selected=m.choose(&key,&title,&bs.get(&section).cloned(),&ls.get(&section).cloned(),&rs.get(&section).cloned());if let Some(scene)=selected{plan.push(section);if let Some(name)=scene.name{names.insert(format!("{}/{}",section.act,section.scene),name);}cues.extend(scene.cues);}}
  out.scene_plan=Some(plan);out.scene_names=Some(names);out.cues=cues;
@@ -55,6 +55,7 @@ pub fn merge_publish(data:&mut Library,path:&Path,p:MergeRequest)->Result<MergeO
 #[cfg(test)]mod tests{
  use super::*;
  fn show()->Show{let mut s=Show{name:"Test".into(),position_type:"Spot".into(),quantity:2,act_count:Some(2),live_sync:Some(true),..Default::default()};for(a,b)in [(1,"5"),(1,"7"),(2,"9")]{add_cue(&mut s,a,SceneId::parse(b).unwrap());}s}
+ #[test]fn crew_merge(){let b=show();let(mut l,mut r)=(b.clone(),b.clone());l.crew=Some(BTreeMap::from([("1".into(),CrewSlot{name:"Follow Spot 1".into(),person:"Alex".into(),fields:spot_fields()})]));r.cues[1].positions.get_mut("1").unwrap().values.insert("Edge".into(),"Soft".into());let(m,c)=merge(Some(&b),&l,&r,&BTreeMap::new());assert!(c.is_empty());assert_eq!(m.crew,l.crew);assert_eq!(m.cues[1].positions["1"].values["Edge"],"Soft");}
  #[test]fn entrance_merge(){let b=show();let(mut l,mut r)=(b.clone(),b.clone());l.cues[1].entrance=Some(Entrance::AuditoriumLeft);r.cues[0].trigger="Desktop".into();let(m,c)=merge(Some(&b),&l,&r,&BTreeMap::new());assert!(c.is_empty());assert_eq!(m.cues[1].entrance,Some(Entrance::AuditoriumLeft));assert_eq!(m.cues[0].trigger,"Desktop");r.cues[1].entrance=Some(Entrance::StageRight);assert_eq!(merge(Some(&b),&l,&r,&BTreeMap::new()).1.len(),1);}
  #[test]fn independent_scenes(){let b=show();let(mut l,mut r)=(b.clone(),b.clone());l.cues[1].trigger="iPad".into();r.cues[0].trigger="Desktop 5".into();r.cues[2].trigger="Desktop 9".into();let(m,c)=merge(Some(&b),&l,&r,&BTreeMap::new());assert!(c.is_empty());assert_eq!(m.cues.iter().map(|c|c.trigger.as_str()).collect::<Vec<_>>(),vec!["Desktop 5","iPad","Desktop 9"]);}
  #[test]fn overlap_and_resolution(){let b=show();let(mut l,mut r)=(b.clone(),b.clone());l.cues[1].trigger="iPad".into();r.cues[1].trigger="Desktop".into();r.cues[2].trigger="Other".into();let(_,c)=merge(Some(&b),&l,&r,&BTreeMap::new());assert_eq!(c.len(),1);assert_eq!(c[0].key,"scene:1/7");let(m,_)=merge(Some(&b),&l,&r,&BTreeMap::from([(c[0].key.clone(),"remote".into())]));assert_eq!(m.cues[1].trigger,"Desktop");assert_eq!(m.cues[2].trigger,"Other");}

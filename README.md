@@ -1,3 +1,7 @@
+# CueSheet Companion 1.18.0
+
+Crew positions, optional named people, per-position configurable choice variables and explicit per-cue assignment. Show mode filters to the selected position for configured crew sheets; preserves act boundaries. Follow spot defaults include edge and shot size. Role selection is a display filter, not access control. Protocol 4 requires matching iPad app. Tests cover role navigation, serialization and independent crew/scene merge. Physical UI and LAN testing pending.
+
 # CueSheet Companion 1.17.0
 
 Optional entrance locations and audience-view stage maps in cue details and show mode. Six directional locations; stage left is audience right. Auditorium arrows originate at the front. Entrance metadata is included in scene-level sync/merge; protocol 3 requires the matching iPad app. Existing cues remain valid without an entrance. Geometry, serialization and merge tests included.
